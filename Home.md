@@ -1,121 +1,123 @@
-# План: двухфазный тест
+**🇬🇧 English** | [🇷🇺 Русский](Home-RU)
 
-Тест запускается только кнопкой «Начать тест» на `/quiz`. Плитки статистики тест не запускают и без тул-типов. Плитка «Карточек с ошибками» работает как фильтр списка карточек на `/cards` (см. «Плитки статистики»).
+# Plan: two-phase quiz
 
-## Правила отбора батча
+The quiz starts only from the "Start quiz" button on `/quiz`. Stats tiles do not start the quiz and have no tooltips. The "Cards with errors" tile works as a filter for the card list on `/cards` (see "Stats tiles").
 
-Размер батча — `batchSize` (поле на `/quiz`, по умолчанию 10, не больше числа карточек), порог — `correctAnswersToLearn` (по умолчанию 3).
+## Batch selection rules
 
-- **Фаза 1.** Пока есть карточки с `timesShown == 0` или без ключа `timesShown`, в батч идут только они, в порядке хранения. Сортировать никак не нужно.
-- **Фаза 2.** Когда таких нет, в батч идут карточки, удовлетворяющие всем условиям одновременно:
+Batch size is `batchSize` (a field on `/quiz`, default 10, no more than the number of cards); the threshold is `correctAnswersToLearn` (default 3).
+
+- **Phase 1.** While there are cards with `timesShown == 0` or without the `timesShown` key, only those go into the batch, in storage order. No sorting is needed.
+- **Phase 2.** When there are none left, the batch takes cards that meet all of these conditions at once:
   - `timesShown > 0`;
-  - `timesCorrect < порога`;
+  - `timesCorrect < threshold`;
   - `timesShown !== timesCorrect`.
 
-  Порядок внутри батча случайный.
+  Order within the batch is random.
 
-- **Ответ верно с первого раза.** Условие `timesShown !== timesCorrect` исключает такие карточки из фазы 2: у них `timesShown === timesCorrect` (например, 1 и 1). После первой же ошибки `timesCorrect` обнуляется, а `timesShown` нет, поэтому разница сохраняется навсегда. Эти карточки считаются выученными.
-- **Выученные карточки.** Если `timesCorrect >= порога` или `timesShown === timesCorrect`, карточка не попадает в батч и поля не меняются.
-- **Обновление при ответе.** `timesShown + 1` всегда, `lastSelectedOptionId` = выбранный вариант. Верный ответ: `timesCorrect + 1`. Ошибка: `timesCorrect = 0`.
-- **Пустой батч.** Если карточки есть, показывается уведомление «Все карточки выучены.»; если карточек нет — «Нет карточек для формирования батча.» (кнопка «Начать тест» без карточек неактивна).
-- **Варианты ответа** перемешиваются при каждом запуске теста, одинаково для английской и русской версии карточки.
+- **Answered correctly the first time.** The `timesShown !== timesCorrect` condition excludes such cards from phase 2: they have `timesShown === timesCorrect` (for example, 1 and 1). After the first mistake `timesCorrect` is reset to zero but `timesShown` is not, so the difference persists forever. These cards are considered learned.
+- **Learned cards.** If `timesCorrect >= threshold` or `timesShown === timesCorrect`, the card does not go into the batch and its fields do not change.
+- **Updating on answer.** `timesShown + 1` always, `lastSelectedOptionId` = the selected option. Correct answer: `timesCorrect + 1`. Mistake: `timesCorrect = 0`.
+- **Empty batch.** If there are cards, the notification "All cards are learned." ("Все карточки выучены.") is shown; if there are no cards — "No cards to build a batch." ("Нет карточек для формирования батча.") (the "Start quiz" button is disabled when there are no cards).
+- **Answer options** are shuffled on every quiz start, identically for the English and Russian versions of the card.
 
-## Поле `lastAttemptCorrect` удалено
+## The `lastAttemptCorrect` field is removed
 
-Поле выводится из `timesShown` и `timesCorrect`, поэтому не хранится:
+The field is derived from `timesShown` and `timesCorrect`, so it is not stored:
 
-| Было                           | Стало                                  |
+| Before                         | After                                  |
 | ------------------------------ | -------------------------------------- |
 | `lastAttemptCorrect === null`  | `timesShown === 0`                     |
 | `lastAttemptCorrect === false` | `timesShown > 0 && timesCorrect === 0` |
 | `lastAttemptCorrect === true`  | `timesCorrect >= 1`                    |
 
-Условия собраны в хелпер `getCardStatus(card, порог)` в `src/cards.js`, который возвращает статус. Проверка идёт в таком порядке:
+The conditions are gathered in the helper `getCardStatus(card, threshold)` in `src/cards.js`, which returns a status. Checks run in this order:
 
-1. `new`: `timesShown` равен 0 или отсутствует.
-2. `learned`: `timesShown === timesCorrect` (верно с первого раза) или `timesCorrect >= порога`.
+1. `new`: `timesShown` is 0 or missing.
+2. `learned`: `timesShown === timesCorrect` (correct the first time) or `timesCorrect >= threshold`.
 3. `problem`: `timesCorrect === 0`.
-4. `learning`: все остальные (`timesCorrect` от 1 до порога − 1 после ошибки).
+4. `learning`: everything else (`timesCorrect` from 1 to threshold − 1 after a mistake).
 
-Фаза 1 берёт статус `new`, фаза 2 — `problem` и `learning`. Статистика, фильтр, отбор батча, бейджи карточек и определение фазы используют этот хелпер. Сортировка списка на `/cards` работает напрямую по `stats` (см. последний раздел). В хелпере есть короткий комментарий, что `timesShown === timesCorrect` означает «ни разу не ошибался».
+Phase 1 takes status `new`, phase 2 takes `problem` and `learning`. Stats, filter, batch selection, card badges and phase detection all use this helper. Sorting of the list on `/cards` works directly on `stats` (see the last section). The helper has a short comment that `timesShown === timesCorrect` means "never made a mistake".
 
-Статус не хранится: это только результат функции, который вычисляется из `timesShown`, `timesCorrect` и порога. В JSON, localStorage и экспорт новые ключи не добавляются. В `stats` карточки три ключа: `timesShown`, `timesCorrect`, `lastSelectedOptionId`. Старые ключи `timesWrong` и `lastAttemptCorrect` при загрузке из localStorage и импорте игнорируются.
+The status is not stored: it is only a function result computed from `timesShown`, `timesCorrect` and the threshold. No new keys are added to JSON, localStorage or export. A card's `stats` has three keys: `timesShown`, `timesCorrect`, `lastSelectedOptionId`. The old keys `timesWrong` and `lastAttemptCorrect` are ignored when loading from localStorage and on import.
 
-## Плитки статистики (stats-grid)
+## Stats tiles (stats-grid)
 
-Набор плиток зависит от фазы. Фаза 1 — есть хотя бы одна карточка со статусом `new`. Фаза 2 — таких карточек нет.
+The set of tiles depends on the phase. Phase 1 — there is at least one card with status `new`. Phase 2 — there are no such cards.
 
-| Плитка              | Фаза 1 | Фаза 2 | Как считается                                                                                             | Клик   |
-| ------------------- | ------ | ------ | --------------------------------------------------------------------------------------------------------- | ------ |
-| Показано            | да     | нет    | карточки с `timesShown > 0` из общего числа, с процентом                                                  | нет    |
-| Изучено             | нет    | да     | статус `learned`, из общего числа, с процентом                                                            | нет    |
-| Карточек с ошибками | да     | да     | `timesShown > 0`, `timesCorrect < порога`, `timesShown !== timesCorrect` (статусы `problem` и `learning`) | фильтр |
+| Tile             | Phase 1 | Phase 2 | How it is computed                                                                                        | Click  |
+| ---------------- | ------- | ------- | --------------------------------------------------------------------------------------------------------- | ------ |
+| Shown            | yes     | no      | cards with `timesShown > 0` out of total, with percentage                                                 | no     |
+| Learned          | no      | yes     | status `learned`, out of total, with percentage                                                           | no     |
+| Cards with errors | yes    | yes     | `timesShown > 0`, `timesCorrect < threshold`, `timesShown !== timesCorrect` (statuses `problem` and `learning`) | filter |
 
-Пояснения:
+Notes:
 
-- «Изучено» включает карточки, верно отвеченные с первого раза, иначе 100% не было бы достижимо.
-- Фильтр-плитка кликается как переключатель (`aria-pressed`): клик включает фильтр `errors` и подсвечивает плитку, повторный клик выключает. Кнопки «Показать все карточки» нет.
-- Плитка «Карточек с ошибками» есть в обеих фазах, поэтому при смене фазы фильтр не сбрасывается. Фильтр сбрасывается при импорте, обнулении статистики, удалении всех карточек и загрузке тестовых карточек.
-- Если карточек нет совсем, проценты не считаются (нет деления на 0), плитка показывает `0 / 0`.
+- "Learned" includes cards answered correctly the first time, otherwise 100% would be unreachable.
+- The filter tile is clicked as a toggle (`aria-pressed`): a click enables the `errors` filter and highlights the tile, a second click disables it. There is no "Show all cards" button.
+- The "Cards with errors" tile exists in both phases, so the filter is not reset when the phase changes. The filter is reset on import, stats reset, deleting all cards and loading sample cards.
+- If there are no cards at all, percentages are not computed (no division by 0); the tile shows `0 / 0`.
 
-Места использования:
+Where it is used:
 
 - `src/cards.js`: `normalizeCards`, `getCardStatus`, `calculateOverallStats`, `filterCards`, `sortCardsForDisplay`, `buildQuizBatch`.
 - `src/app/AppContext.jsx`: `startQuiz`, `answerQuiz`, `resetStats`.
 - `src/components/cards/Stats.jsx`, `src/components/cards/CardView.jsx`, `src/pages/CardsPage.jsx`, `src/pages/QuizPage.jsx`.
-- `public/sample.json`: ключа `lastAttemptCorrect` нет, у всех карточек `stats` из трёх ключей.
+- `public/sample.json`: no `lastAttemptCorrect` key, every card has `stats` with three keys.
 
-## Шаги
+## Steps
 
-1. **Модель данных.** Файл `src/cards.js`. В `normalizeCards` используется `timesCorrect` вместо `timesWrong`, `lastAttemptCorrect` удалён. Оба старых ключа при импорте игнорируются. Есть хелпер `getCardStatus`, константы `CORRECT_TO_LEARN_STORAGE_KEY`, `DEFAULT_CORRECT_TO_LEARN = 3` и функция `normalizeCorrectToLearn` (целое число ≥ 1, иначе значение по умолчанию).
-2. **Логика батча и фильтров.** `buildQuizBatch` работает по правилам выше. `filterCards` поддерживает один фильтр `errors` (статусы `problem` и `learning`); любое другое значение (`all`) возвращает все карточки. `calculateOverallStats` считается через `getCardStatus` и возвращает `totalCount`, `shownCount`, `shownPercent`, `studiedCount`, `studiedPercent`, `cardsWithErrorsCount` и признак фазы 1 `isInitialPhase`.
-3. **Контекст.** Файл `src/app/AppContext.jsx`.
-   - Глобальное состояние `correctAnswersToLearn` и `changeCorrectAnswersToLearn` в контексте приложения. На `/settings` пользователь меняет значение; оно сохраняется в localStorage и доступно на всех маршрутах.
-   - `startQuiz` не принимает режим и всегда использует `buildQuizBatch`. В состояние теста дополнительно записывается `isReviewPhase` (фаза 2 на момент запуска).
-   - `answerQuiz` и `resetStats` работают по правилам выше. `resetStats` сбрасывает `timesShown`, `timesCorrect`, `lastSelectedOptionId`.
-4. **Настройки.** Файл `src/pages/SettingsPage.jsx`. Числовое поле «Верных ответов для запоминания карточки» (EN: «Correct answers required to learn a card») с минимумом 1. На этой же странице выбираются стартовая страница (`/cards`, `/quiz`, `/about`, по умолчанию `/about`) и язык интерфейса.
-5. **Статистика и запуск теста.**
-   - `Stats.jsx`: плитки по таблице «Плитки статистики». Запуска теста по клику (`onStudy`, тул-типы) нет. Фильтр-плитка — переключатель с подсветкой активной. «Показано» и «Изучено» — некликабельные блоки.
-   - `CardsPage.jsx`: нет `onStudy` и перехода на `/quiz` с `quizMode`. Фильтр хранится локальным состоянием страницы, а не в контексте. Нет кнопки «Показать все карточки», счётчика `errorCardCount` и пропа `visible` у `Stats`.
-   - `AppContext.jsx`: `filter` и `setFilter` в контексте нет.
-   - `QuizPage.jsx`: обработки `location.state.quizMode` и `handledLaunchRef` нет. При заходе на страницу тест сбрасывается через `setQuiz(null)`. После ответа на последнюю карточку батча «Следующая карточка» завершает тест и переходит на `/cards`.
-   - `src/i18n/index.js`: ключей `startProblems`, `startErrors`, `problemsTooltip`, `mistakesTooltip`, `showErrors`, `showAll` нет. Подписи плиток: `stats.shown` («Показано» / «Shown»), `stats.studied` («Изучено» / «Learned»), `stats.cardsWithErrors` («Карточек с ошибками» / «Cards with errors»).
-6. **Тул-тип кнопки «Начать тест».** Тексты хранятся в `src/i18n/index.js` на русском и английском. Ключ выбирается по фазе, в обоих передаётся параметр `{count}` с порогом:
-   - фаза 1, `quiz.startTooltipUnseen`: RU «Начнётся с ещё не показанных карточек.», EN «Starts with unseen cards.»;
-   - фаза 2, `quiz.startTooltipReview`: RU «Повтор ошибок до {count} верных ответов подряд.», EN «Repeats missed cards until {count} correct in a row.»
-   - В `QuizPage.jsx`: `t(hasUnseenCards ? "quiz.startTooltipUnseen" : "quiz.startTooltipReview", { count: correctAnswersToLearn })`.
-7. **Остальной UI.**
-   - `CardView.jsx`: бейдж «Ошибок: N» заменён на «Верно подряд: N / порог»; для карточек со статусом `learned` вместо него показывается «Выучено». Рядом бейдж «Показов: N».
-   - `CardView.jsx`: на `/cards` правильный вариант всегда подсвечен зелёным. Если последний выбранный вариант (`lastSelectedOptionId`) неправильный, подсвечивается красным только он. Если последний ответ верный или ответа ещё не было (`lastSelectedOptionId === null`), красной подсветки нет. Условия `lastAttemptCorrect === false` нет.
-   - `QuizPage.jsx`: в фазе 2 в футере карточки теста показываются «Верно подряд: N / порог» (или «Выучено») и «Показов: N». После ответа значения анимируются: рост — зелёной вспышкой, сброс серии — красной.
-8. **Данные.** Файл `public/sample.json` (10 карточек). У каждой карточки `stats` = `{ "timesShown": 0, "timesCorrect": 0, "lastSelectedOptionId": null }`, ключей `timesWrong` и `lastAttemptCorrect` нет. В продакшен-сборке эти карточки загружаются автоматически при первом запуске, если в localStorage нет карточек; в локальной разработке — нет.
+1. **Data model.** File `src/cards.js`. `normalizeCards` uses `timesCorrect` instead of `timesWrong`; `lastAttemptCorrect` is removed. Both old keys are ignored on import. There is a helper `getCardStatus`, constants `CORRECT_TO_LEARN_STORAGE_KEY`, `DEFAULT_CORRECT_TO_LEARN = 3` and the function `normalizeCorrectToLearn` (integer ≥ 1, otherwise the default).
+2. **Batch and filter logic.** `buildQuizBatch` follows the rules above. `filterCards` supports a single filter `errors` (statuses `problem` and `learning`); any other value (`all`) returns all cards. `calculateOverallStats` is computed via `getCardStatus` and returns `totalCount`, `shownCount`, `shownPercent`, `studiedCount`, `studiedPercent`, `cardsWithErrorsCount` and the phase 1 flag `isInitialPhase`.
+3. **Context.** File `src/app/AppContext.jsx`.
+   - Global state `correctAnswersToLearn` and `changeCorrectAnswersToLearn` in the app context. The user changes the value on `/settings`; it is saved to localStorage and available on all routes.
+   - `startQuiz` takes no mode and always uses `buildQuizBatch`. The quiz state additionally records `isReviewPhase` (phase 2 at start time).
+   - `answerQuiz` and `resetStats` follow the rules above. `resetStats` resets `timesShown`, `timesCorrect`, `lastSelectedOptionId`.
+4. **Settings.** File `src/pages/SettingsPage.jsx`. A numeric field "Correct answers required to learn a card" (RU: «Верных ответов для запоминания карточки») with a minimum of 1. The same page sets the start page (`/cards`, `/quiz`, `/about`, default `/about`) and the interface language.
+5. **Stats and quiz start.**
+   - `Stats.jsx`: tiles per the "Stats tiles" table. No quiz start on click (`onStudy`, tooltips). The filter tile is a toggle with the active one highlighted. "Shown" and "Learned" are non-clickable blocks.
+   - `CardsPage.jsx`: no `onStudy` and no navigation to `/quiz` with `quizMode`. The filter is kept in local page state, not in context. No "Show all cards" button, no `errorCardCount` counter and no `visible` prop on `Stats`.
+   - `AppContext.jsx`: no `filter` and `setFilter` in context.
+   - `QuizPage.jsx`: no handling of `location.state.quizMode` and no `handledLaunchRef`. On entering the page the quiz is reset via `setQuiz(null)`. After answering the last card of the batch, "Next card" ends the quiz and navigates to `/cards`.
+   - `src/i18n/index.js`: no keys `startProblems`, `startErrors`, `problemsTooltip`, `mistakesTooltip`, `showErrors`, `showAll`. Tile labels: `stats.shown` ("Показано" / "Shown"), `stats.studied` ("Изучено" / "Learned"), `stats.cardsWithErrors` ("Карточек с ошибками" / "Cards with errors").
+6. **"Start quiz" button tooltip.** Texts are stored in `src/i18n/index.js` in Russian and English. The key is chosen by phase; both receive the `{count}` parameter with the threshold:
+   - phase 1, `quiz.startTooltipUnseen`: RU «Начнётся с ещё не показанных карточек.», EN "Starts with unseen cards.";
+   - phase 2, `quiz.startTooltipReview`: RU «Повтор ошибок до {count} верных ответов подряд.», EN "Repeats missed cards until {count} correct in a row."
+   - In `QuizPage.jsx`: `t(hasUnseenCards ? "quiz.startTooltipUnseen" : "quiz.startTooltipReview", { count: correctAnswersToLearn })`.
+7. **Rest of the UI.**
+   - `CardView.jsx`: the "Errors: N" badge is replaced by "Correct in a row: N / threshold"; for cards with status `learned` it shows "Learned" instead. Next to it is the "Shown: N" badge.
+   - `CardView.jsx`: on `/cards` the correct option is always highlighted green. If the last selected option (`lastSelectedOptionId`) is wrong, only it is highlighted red. If the last answer was correct or there was no answer yet (`lastSelectedOptionId === null`), there is no red highlight. There is no `lastAttemptCorrect === false` condition.
+   - `QuizPage.jsx`: in phase 2 the quiz card footer shows "Correct in a row: N / threshold" (or "Learned") and "Shown: N". After an answer the values animate: an increase with a green flash, a streak reset with a red one.
+8. **Data.** File `public/sample.json` (10 cards). Every card has `stats` = `{ "timesShown": 0, "timesCorrect": 0, "lastSelectedOptionId": null }`, with no `timesWrong` or `lastAttemptCorrect` keys. In the production build these cards are loaded automatically on first launch if localStorage has no cards; in local development they are not.
 
-## Проверка
+## Verification
 
-1. Запустить `npm run lint` и `npm run build`.
-2. Плитки показываются по фазам. В фазе 1: «Показано» и «Карточек с ошибками». В фазе 2: «Изучено» и «Карточек с ошибками».
-   - Клик по фильтр-плитке показывает только её карточки, повторный клик сбрасывает фильтр. Кнопки «Показать все карточки» нет.
-   - Плитки «Показано» и «Изучено» не кликаются. Тул-типов у плиток нет.
-3. Переход на `/quiz` не запускает тест автоматически.
-4. На 5 карточках с `batchSize = 2`: фаза 1 даёт батчи 2, 2, 1. Дальше идёт фаза 2.
-   - Карточка, верно отвеченная с первого раза (`timesShown = timesCorrect = 1`), в фазу 2 не попадает и учитывается в «Изучено».
-   - Карточка после ошибки проходит (1,0) → (2,1) → (3,2) → (4,3) и после этого выпадает из тестов.
-5. Ошибка обнуляет `timesCorrect`. Карточка с `timesCorrect = 3` больше не появляется.
-   - На `/cards` правильный вариант всегда подсвечен зелёным; если последний выбранный вариант неправильный, он подсвечен красным.
-   - В коде не осталось упоминаний `lastAttemptCorrect` (поиск по проекту).
-6. Смена порога в `/settings` меняет поведение.
-7. Тул-тип кнопки показывает текст текущей фазы, в фазе 2 — с актуальным порогом.
+1. Run `npm run lint` and `npm run build`.
+2. Tiles are shown per phase. Phase 1: "Shown" and "Cards with errors". Phase 2: "Learned" and "Cards with errors".
+   - Clicking the filter tile shows only its cards; a second click resets the filter. There is no "Show all cards" button.
+   - The "Shown" and "Learned" tiles are not clickable. Tiles have no tooltips.
+3. Navigating to `/quiz` does not start the quiz automatically.
+4. With 5 cards and `batchSize = 2`: phase 1 gives batches of 2, 2, 1. Then phase 2 begins.
+   - A card answered correctly the first time (`timesShown = timesCorrect = 1`) does not enter phase 2 and counts toward "Learned".
+   - A card after a mistake goes (1,0) → (2,1) → (3,2) → (4,3) and then drops out of quizzes.
+5. A mistake resets `timesCorrect` to zero. A card with `timesCorrect = 3` no longer appears.
+   - On `/cards` the correct option is always highlighted green; if the last selected option is wrong, it is highlighted red.
+   - No mentions of `lastAttemptCorrect` remain in the code (project-wide search).
+6. Changing the threshold in `/settings` changes the behavior.
+7. The button tooltip shows the text for the current phase; in phase 2 — with the current threshold.
 
-## Допущения
+## Assumptions
 
-- Состояние незавершённого теста хранится только в памяти.
-- Ключ в localStorage — `weak-cards-quiz.correct-answers-to-learn`.
-- Статусы `new`, `learned`, `problem`, `learning` не хранятся в данных, только вычисляются хелпером `getCardStatus`.
+- The state of an unfinished quiz is kept in memory only.
+- The localStorage key is `weak-cards-quiz.correct-answers-to-learn`.
+- Statuses `new`, `learned`, `problem`, `learning` are not stored in data, only computed by the `getCardStatus` helper.
 
-## Порядок отображения карточек на роуте `/cards`
+## Card display order on the `/cards` route
 
-- Вверху — карточки, где последний выбранный вариант неверный: `lastSelectedOptionId != null && lastSelectedOptionId !== correctOptionId`. Сортировать эту группу по `timesShown` по убыванию.
-- В середине — все остальные карточки, кроме нижней группы. Сортировать по `timesShown` по убыванию. Сюда, в частности, входят непоказанные карточки и карточки, выученные после ошибок (`timesCorrect >= порога`, но `timesShown !== timesCorrect`).
-- Внизу — карточки, которые показывались (`timesShown > 0`) и ни разу не были отвечены неверно: `timesShown === timesCorrect`. Сортировать по `timesShown` по убыванию.
+- At the top — cards whose last selected option is wrong: `lastSelectedOptionId != null && lastSelectedOptionId !== correctOptionId`. Sort this group by `timesShown` descending.
+- In the middle — all other cards except the bottom group. Sort by `timesShown` descending. This includes, in particular, unshown cards and cards learned after mistakes (`timesCorrect >= threshold` but `timesShown !== timesCorrect`).
+- At the bottom — cards that were shown (`timesShown > 0`) and never answered wrong: `timesShown === timesCorrect`. Sort by `timesShown` descending.
 
-Сравнение выполняется по `lastSelectedOptionId` и `correctOptionId`; `lastAttemptCorrect` в порядке отображения не используется. Карточки с `lastSelectedOptionId === null` не попадают в верхнюю группу. Порядок применения групп фиксирован: сначала неверный последний ответ, затем остальные, затем никогда не ошибавшиеся. Сортировка применяется после фильтра.
+Comparison uses `lastSelectedOptionId` and `correctOptionId`; `lastAttemptCorrect` is not used in display order. Cards with `lastSelectedOptionId === null` do not enter the top group. The group order is fixed: first wrong last answer, then the rest, then never-wrong. Sorting is applied after the filter.
